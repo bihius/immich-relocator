@@ -288,6 +288,9 @@ fi
 if [[ "$FOLDER_RESTRUCTURE" == "true" ]] && [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]]; then
   log "Restructure: ENABLED"
 fi
+if [[ "$DRY_RUN" == false ]]; then
+  log "Media file relocation process now started.... this may take a while depending on your library size. Please do not close this session until completed."
+fi
 
 # --- Create destination dirs ------------------------------------------------
 if [[ "$DRY_RUN" == false ]]; then

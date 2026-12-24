@@ -1,0 +1,22 @@
+services:
+  immich-relocator:
+    build: .
+    container_name: immich_relocator
+    # Switch to "unless-stopped" when using CRON_SCHEDULE.
+    restart: "no"
+    # Scheduled mode needs no arguments; uncomment to override the safe image CMD.
+    # command: []
+    environment:
+      TZ: ${TZ:-UTC}
+      CRON_SCHEDULE: ${CRON_SCHEDULE:-}
+    volumes:
+      - ./.env:/app/.env:ro
+      - ./db-backups:/app/db-backups
+      # Keep host paths identical inside the container so DB originalPath and
+      # docker compose references match. Map COMPOSE_DIR, UPLOAD_MOUNT, and
+      # every external library destination (SINGLE_DEST, USER_N_DEST, DEST_SHARED):
+      # - /host/path/to/immich/compose:/host/path/to/immich/compose
+      # - /host/path/to/immich/upload:/host/path/to/immich/upload
+      # - /host/path/to/external/library:/host/path/to/external/library
+      # WARNING: /var/run/docker.sock grants root-equivalent control over the host Docker daemon.
+      - /var/run/docker.sock:/var/run/docker.sock

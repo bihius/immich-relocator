@@ -33,6 +33,7 @@ Immich Relocator (formerly immich-migrate-to-external-library) can relocate all 
 - [The Technical Stuff](#the-technical-stuff)
 - [Prerequisites](#prerequisites)
 - [How to Install & Configure](#how-to-install--configure)
+- [Docker Compose Deployment (Optional)](#docker-compose-deployment-optional)
 - [How to Use Immich Relocator](#how-to-use-immich-relocator)
 - [Restoring from a Database Backup](#restoring-from-a-database-backup)
 - [Storage Template Migration job (Optional)](#storage-template-migration-job-optional)
@@ -140,6 +141,27 @@ sudo ln -s /mnt/path/to/your/immich/folder /immich/internal/path/
 This is needed for the first time only, and it is the only time you will need to use `sudo`.
 
 
+
+## Docker Compose Deployment (Optional)
+
+Docker Compose packages the same host-based scripts without changing them. Copy `.env.example` to `.env`, fill it in, and uncomment the path mounts in `docker-compose.yml`. Each host path must be mounted at the identical path inside the container. This keeps database `originalPath` values and `docker compose` references valid.
+
+Build and run one-shot commands:
+```bash
+docker compose build
+docker compose run --rm immich-relocator --dry-run
+docker compose run --rm immich-relocator --dry-run --full
+docker compose run --rm immich-relocator --limit 100
+docker compose run --rm immich-relocator --full
+```
+The image defaults to `--dry-run`. The last command omits `--dry-run`, so it performs a full relocation; use `--limit N` for a bounded full run.
+
+For scheduled mode, set `CRON_SCHEDULE` to five cron fields (for example `0 3 * * *`), change `restart` to `"unless-stopped"`, and uncomment `command: []` so the entrypoint receives no arguments. Then run `docker compose up -d`.
+
+> [!WARNING]
+> Mounting `/var/run/docker.sock` gives the container root-equivalent control over the host Docker daemon. Protect this deployment and its `.env` file.
+
+---
 
 <br>
 <div align="center">

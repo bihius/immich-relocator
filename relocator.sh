@@ -34,9 +34,11 @@ export PATH="$CORE_SCRIPT_DIR:$PATH"
 # --- Detect flags ---------------------------------------------------------------
 IS_DRY_RUN=false
 IS_FULL=false
+IS_TEMPLATE_ONLY=false
 for arg in "$@"; do
   [[ "$arg" == "--dry-run" ]] && IS_DRY_RUN=true
   [[ "$arg" == "--full" ]] && IS_FULL=true
+  [[ "$arg" == "--template-only" ]] && IS_TEMPLATE_ONLY=true
 done
 
 # --- Helper: run storage template migration job ---------------------------------
@@ -111,6 +113,21 @@ run_storage_template_job() {
     sleep 10
   done
 }
+
+# --- TEMPLATE-ONLY: run Storage Template Migration job only, then exit ----------
+if [[ "$IS_TEMPLATE_ONLY" == true ]]; then
+  if [[ "$IS_DRY_RUN" == true ]]; then
+    echo "ERROR: --template-only cannot be combined with --dry-run." >&2
+    exit 1
+  fi
+  if [[ -z "$IMMICH_API_KEY" ]]; then
+    echo "ERROR: --template-only requires IMMICH_API_KEY to be set in .env." >&2
+    exit 1
+  fi
+  run_storage_template_job
+  echo "Storage Template Migration job complete."
+  exit 0
+fi
 
 # --- Validate --limit flag early -----------------------------------------------
 args=("$@")

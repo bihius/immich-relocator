@@ -181,6 +181,7 @@ The script runs with a simple `./relocator.sh` command, but you have the option 
 | `--help`           | Print help text.                                                                                                                                                  |
 | `--dry-run`        | Count only. Prints total files that would relocate if running the script again using no flags. Immich server is never stopped. Zero changes to files or database. |
 | `--dry-run --full` | Runs Storage Template Migration job (if API key set), then prints detailed per-file report. No files are relocated, server is never stopped.                      |
+| `--template-only` | Runs only the Storage Template Migration job, then exits. Server is never stopped, no DB backup, no relocation. Requires `IMMICH_API_KEY`. Cannot be combined with `--dry-run`. |
 | *No flag*          | Full relocation: Storage Template Migration job (if API key set) → stop server → backup DB → relocate → restart server                                            |
 | `--limit N`        | Relocate files, but process only the first N files (useful for very large libraries). Re-run to continue where it left off.                                       |
 | `--verbose`        | Relocate files and log every single file processed (not just the summary).                                                                                        |
@@ -265,6 +266,11 @@ IMMICH_API_KEY="add-your-api-key-here"
 ```
 
 Done.
+
+Run only the Storage Template Migration job, then exit (no relocation, server stays up, no DB backup). Requires `IMMICH_API_KEY`; cannot be combined with `--dry-run`. Useful from cron:
+```bash
+./relocator.sh --template-only
+```
 
 
 ---
@@ -449,6 +455,35 @@ Done. The Pseudo `UserShared` feature is now enabled.
 > - **Stack ownership inconsistency**. Immich Relocator only changes the ownership of an individual asset. When an asset that is part of a stack gets its ownership changed to UserShared, the stack record itself remains owned by the original user. This means the primary asset is now owned by UserShared while the stack container still belongs to the original owner, creating an inconsistent state. This may cause unexpected behavior when viewing or managing stacked photos. For stacked assets being relocated with ownership change, the script will warn you but will not skip them. If you want to avoid this issue, either unstack these photos before running the script, or avoid using the Pseudo UserShared feature entirely on libraries containing stacks.
 > - Immich Relocator only changes the ownership of an item, so things like **faces and stacks stay with the original owner**. UserShared will not see these faces in their People section and Immich does not automatically regenerate faces for the new owner.
 
+
+## Reverse Relocation (`--reverse`, Optional)
+
+Run `./relocator.sh --reverse` to move assets from your configured External Libraries back into Immich's internal `library/` folder and update the database (`originalPath`, `isExternal = FALSE`, `libraryId = NULL`). `ownerId` and `checksum` are preserved.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--reverse` | Enable reverse relocation (passed to `relocator.sh`) |
+| `--dry-run` | Count-only: prints total files to relocate, no side effects |
+| `--full` | With `--dry-run`: prints per-file planned moves |
+| `--library NAME` | Reverse only the named configured external library |
+| `--limit N` | Process only the first N assets |
+| `--verbose` | Log every processed file |
+
+### Destination layout
+
+- The path relative to the external library root is preserved under `library/` (for example `<dest>/alice/2026/a.jpg` becomes `library/alice/2026/a.jpg`).
+- No label or `ownerId` component is added. This matches the default forward layout for assets from `library/` and avoids duplicated path components on a forward/reverse round trip.
+
+### Caveats
+
+- `ownerId` is preserved. For the shared library, `ownerId` stays as `UserShared`.
+- Assets originally under `upload/` return to `library/`; the external path does not record which top-level folder they came from.
+- If `FOLDER_RESTRUCTURE=true`, reverse moves files and updates the database but does not recreate the previous internal folder tree; external relative paths are preserved.
+- After reversing, pause or remove the external library scan in Immich so files are not re-imported as external assets.
+- Always run `--dry-run` first and back up your database before a full run.
+- No files or directories are ever deleted from the external libraries.
 
 ---
 <br>

@@ -26,8 +26,20 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+for arg in "$@"; do
+  if [[ "$arg" == "--help" ]]; then
+    sed -n '2,20p' "$0" | sed 's/^# \?//'
+    exit 0
+  fi
+done
+
 # --- Load config ---
-source "$(dirname "$0")/.env"
+if [[ ! -f "$SCRIPT_DIR/.env" ]]; then
+  echo "ERROR: .env file not found: $SCRIPT_DIR/.env" >&2
+  exit 1
+fi
+source "$SCRIPT_DIR/.env"
 
 # --- Validate required config (fail fast) ---------------------------------
 : "${SRC_DIR:?ERROR: SRC_DIR not set in .env}"
@@ -38,6 +50,21 @@ source "$(dirname "$0")/.env"
 : "${PGUSER:?ERROR: PGUSER not set in .env}"
 : "${PGPORT:?ERROR: PGPORT not set in .env}"
 : "${PGPASSWORD:?ERROR: PGPASSWORD not set in .env}"
+
+if [[ ! "$EXTERNAL_LIBRARIES_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: EXTERNAL_LIBRARIES_COUNT must be a positive integer, got: '$EXTERNAL_LIBRARIES_COUNT'" >&2
+  exit 1
+fi
+
+SRC_DIR="${SRC_DIR%/}/"
+
+if [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]] && [[ "$OWNER_SHARED" != "00000000-0000-0000-0000-000000000000" ]]; then
+  UUID_REGEX='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+  if [[ ! "$OWNER_SHARED" =~ $UUID_REGEX ]]; then
+    echo "ERROR: OWNER_SHARED must be a valid UUID, got: '$OWNER_SHARED'" >&2
+    exit 1
+  fi
+fi
 
 # Conditional validation based on mode -------------------------------------
 if [[ "$EXTERNAL_LIBRARIES_COUNT" -eq 1 ]]; then
@@ -59,7 +86,7 @@ fi
 # FOLDER_RESTRUCTURE defaults to false if unset ---------------------------
 FOLDER_RESTRUCTURE="${FOLDER_RESTRUCTURE:-false}"
 
-LOCK_FILE="$(dirname "$0")/.lock"
+LOCK_FILE="$SCRIPT_DIR/.lock"
 
 # --- Load users from .env (multi-library mode only) ----------------------
 USERS_LABELS=()
@@ -91,11 +118,20 @@ else
 fi
 
 # --- Auto-generate RENAME_SED from user labels -----------------------------
+escape_regex() {
+  printf '%s\n' "$1" | sed 's#[][\.^$*+?(){}|/\\#]#\\&#g'
+}
+
+escape_sed_replacement() {
+  printf '%s\n' "$1" | sed 's#[\\&|/#]#\\&#g'
+}
+
 RENAME_SED=""
 if [[ "$FOLDER_RESTRUCTURE" == "true" ]] && [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]]; then
   for label in "${USERS_LABELS[@]}"; do
-    escaped_label=$(printf '%s\n' "$label" | sed 's/[.[\*^$()+?{|]/\\&/g')
-    rule="s|^library/${escaped_label}/[0-9]+/([^/]+)/|\1/${label}/|"
+    escaped_label=$(escape_regex "$label")
+    replacement_label=$(escape_sed_replacement "$label")
+    rule="s#^library/${escaped_label}/[0-9]+/([^/]+)/#\1/${replacement_label}/#"
     if [[ -n "$RENAME_SED" ]]; then
       RENAME_SED="${RENAME_SED}; ${rule}"
     else
@@ -121,9 +157,6 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       shift 2 ;;
-    --help)
-      sed -n '2,20p' "$0" | sed 's/^# \?//'
-      exit 0 ;;
     *) echo "ERROR: unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -204,11 +237,18 @@ if [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]] && [[ -z "$IMMICH_API_KEY" ]]; then
 fi
 
 # --- Count-only dry-run (no relocation job, no library resolution needed) --
+if [[ -n "$IMMICH_API_KEY" ]]; then
+  PATH_FILTER="starts_with(a.\"originalPath\", :'src_prefix' || 'library/')"
+else
+  PATH_FILTER="(starts_with(a.\"originalPath\", :'src_prefix' || 'library/') OR starts_with(a.\"originalPath\", :'src_prefix' || 'upload/'))"
+fi
+
 if [[ "$DRY_RUN" == true && "$FULL" != true ]]; then
-  if ! COUNT=$(psql -At <<'EOF'
-SELECT COUNT(*) FROM asset
-WHERE "deletedAt" IS NULL
-  AND "libraryId" IS NULL;
+  if ! COUNT=$(psql -At -v src_prefix="$SRC_DIR" <<EOF
+SELECT COUNT(*) FROM asset a
+WHERE a."deletedAt" IS NULL
+  AND a."libraryId" IS NULL
+  AND $PATH_FILTER;
 EOF
   ); then
     echo "ERROR: Failed to query database. Check PGUSER, PGPASSWORD and POSTGRES_CONTAINER in .env." >&2
@@ -264,7 +304,7 @@ fi
 
 # --- Warn if RENAME_SED won't match -----------------------------------------
 if [[ "$FOLDER_RESTRUCTURE" == "true" ]] && [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]]; then
-  if ! echo "library/${USERS_LABELS[0]}/2026/test/file.jpg" | sed -E "$RENAME_SED" | grep -qv "library/"; then
+  if ! grep -qv "library/" < <(printf '%s\n' "library/${USERS_LABELS[0]}/2026/test/file.jpg" | sed -E "$RENAME_SED"); then
     log "WARN: RENAME_SED does not match current storage labels — folder restructuring will be skipped."
   fi
 fi
@@ -287,6 +327,9 @@ else
 fi
 if [[ "$FOLDER_RESTRUCTURE" == "true" ]] && [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]]; then
   log "Restructure: ENABLED"
+fi
+if [[ "$DRY_RUN" == false ]]; then
+  log "Media file relocation process now started.... this may take a while depending on your library size. Please do not close this session until completed."
 fi
 
 # --- Create destination dirs ------------------------------------------------
@@ -319,12 +362,6 @@ FAILED=0
 # If API key is empty, also check upload/ (storage template may be OFF or
 # the user may have run the migration job manually via GUI).
 
-if [[ -n "$IMMICH_API_KEY" ]]; then
-  PATH_FILTER="a.\"originalPath\" LIKE :'src_prefix' || 'library/%'"
-else
-  PATH_FILTER="(a.\"originalPath\" LIKE :'src_prefix' || 'library/%' OR a.\"originalPath\" LIKE :'src_prefix' || 'upload/%')"
-fi
-
 if ! FILES_TO_RELOCATE=$(psql -At -v src_prefix="$SRC_DIR" <<EOF
 SELECT a."originalPath",
   CASE
@@ -350,13 +387,13 @@ fi
 
 # --- Warn if no files match expected path pattern (multi-library only) ------
 if [[ "$EXTERNAL_LIBRARIES_COUNT" -gt 1 ]] && [[ -n "$FILES_TO_RELOCATE" ]]; then
-  escaped_label_0=$(printf '%s\n' "${USERS_LABELS[0]}" | sed 's/[.[\*^$]/\\&/g')
+  escaped_label_0=$(escape_regex "${USERS_LABELS[0]}")
   PATTERN="library/${escaped_label_0}/"
   for i in $(seq 1 $(( ${#USERS_LABELS[@]} - 1 ))); do
-    escaped_label=$(printf '%s\n' "${USERS_LABELS[$i]}" | sed 's/[.[\*^$]/\\&/g')
-    PATTERN="${PATTERN}\|library/${escaped_label}/"
+    escaped_label=$(escape_regex "${USERS_LABELS[$i]}")
+    PATTERN="${PATTERN}|library/${escaped_label}/"
   done
-  if ! echo "$FILES_TO_RELOCATE" | grep -q "$PATTERN"; then
+  if ! grep -Eq "$PATTERN" < <(printf '%s\n' "$FILES_TO_RELOCATE"); then
     log "WARN: No files match expected path pattern. Check your storage template and storage labels."
   fi
 fi
@@ -364,13 +401,17 @@ fi
 
 # --- Limit the Relocation to a set amount if limit flag is used -------------
 if [[ "$LIMIT" -gt 0 ]]; then
-  FILES_TO_RELOCATE=$(echo "$FILES_TO_RELOCATE" | head -n "$LIMIT")
   log "LIMIT: processing only first $LIMIT files."
 fi
 
 # --- Main loop --------------------------------------------------------------
-while IFS='|' read -r file routing; do
-  [[ -z "$file" ]] && continue
+while IFS= read -r line; do
+  [[ -z "$line" ]] && continue
+  routing="${line##*|}"
+  file="${line%|*}"
+  if (( LIMIT > 0 && TOTAL >= LIMIT )); then
+    break
+  fi
   TOTAL=$((TOTAL + 1))
 
   orig_name="${file##*/}"
@@ -398,8 +439,8 @@ while IFS='|' read -r file routing; do
     dest=""
     lib_id=""
     for i in "${!USERS_LABELS[@]}"; do
-      prefix="/library/${USERS_LABELS[$i]}/"
-      if [[ "${file#*"$prefix"}" != "$file" ]]; then
+      prefix="${SRC_DIR}library/${USERS_LABELS[$i]}/"
+      if [[ "$file" == "$prefix"* ]]; then
         dest="${USERS_DESTS[$i]}"
         lib_id="${USERS_LIB_IDS[$i]}"
         break
@@ -418,7 +459,7 @@ while IFS='|' read -r file routing; do
   rel_path="${rel_path//$'\r'/}"
   # Apply folder restructure only when enabled and RENAME_SED is non-empty
   if [[ -n "$RENAME_SED" ]]; then
-    new_path="${dest}$(echo "$rel_path" | sed -E "$RENAME_SED")"
+    new_path="${dest}$(printf '%s\n' "$rel_path" | sed -E "$RENAME_SED")"
   else
     # Strip top-level Immich folder for a cleaner destination path
     rel_path="${rel_path#library/}"
@@ -439,7 +480,11 @@ while IFS='|' read -r file routing; do
   fi
 
   mkdir -p "$(dirname "$new_path")"
-  mv -n -- "$file" "$new_path"
+  if ! mv -n -- "$file" "$new_path"; then
+    log "FAIL move: $file -> $new_path"
+    FAILED=$((FAILED + 1))
+    continue
+  fi
   if [[ -e "$file" ]]; then
     log "FAIL move (destination appeared mid-flight): $file -> $new_path"
     FAILED=$((FAILED + 1))
@@ -516,5 +561,9 @@ log "Failed:                   $FAILED"
 
 if [[ "$DRY_RUN" == true ]]; then
   log ""
-  log "DRY-RUN: no changes made. Run without --dry-run and --full to apply."
+  log "DRY-RUN: no changes made. Run without --dry-run to apply."
+fi
+
+if (( FAILED > 0 )); then
+  exit 1
 fi

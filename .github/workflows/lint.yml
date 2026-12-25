@@ -13,4 +13,4 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: Run ShellCheck
         run: |
-          shellcheck --severity=warning relocator.sh core.sh psql docker-entrypoint.sh
+          shellcheck --severity=warning relocator.sh core.sh psql reverse.sh docker-entrypoint.sh

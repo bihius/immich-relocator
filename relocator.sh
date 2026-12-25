@@ -19,9 +19,16 @@ export PATH="$CORE_SCRIPT_DIR:$PATH"
 # --- Detect flags ---------------------------------------------------------------
 IS_DRY_RUN=false
 IS_FULL=false
+IS_REVERSE=false
+PASS_ARGS=()
 for arg in "$@"; do
   [[ "$arg" == "--dry-run" ]] && IS_DRY_RUN=true
   [[ "$arg" == "--full" ]] && IS_FULL=true
+  if [[ "$arg" == "--reverse" ]]; then
+    IS_REVERSE=true
+  else
+    PASS_ARGS+=("$arg")
+  fi
 done
 
 # --- Helper: run storage template migration job ---------------------------------
@@ -102,6 +109,17 @@ for i in "${!args[@]}"; do
   fi
 done
 
+# --- REVERSE dry-run (count only or full): no server or STM job needed ----------
+if [[ "$IS_REVERSE" == true && "$IS_DRY_RUN" == true ]]; then
+  cd "$CORE_SCRIPT_DIR"
+  if [[ "$IS_FULL" == true ]]; then
+    ./reverse.sh --dry-run --full ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+  else
+    ./reverse.sh --dry-run ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+  fi
+  exit 0
+fi
+
 # --- DRY-RUN (count only) -------------------------------------------------------
 if [[ "$IS_DRY_RUN" == true && "$IS_FULL" != true ]]; then
   cd "$CORE_SCRIPT_DIR"
@@ -142,16 +160,31 @@ if ! docker compose ps immich-server --status running --quiet 2>/dev/null | grep
 fi
 
 # --- FULL RUN -------------------------------------------------------------------
-if [[ -n "$IMMICH_API_KEY" ]]; then
+if [[ "$IS_REVERSE" != true ]] && [[ -n "$IMMICH_API_KEY" ]]; then
   run_storage_template_job
 fi
 
 # --- Quick check: skip if 0 files to relocate ----------------------------------
 cd "$CORE_SCRIPT_DIR"
-if COUNT=$(./core.sh --dry-run 2>/dev/null | grep -oP 'Files to relocate: \K\d+'); then
+if [[ "$IS_REVERSE" == true ]]; then
+  if ! COUNT=$(./reverse.sh --dry-run ${PASS_ARGS[@]+"${PASS_ARGS[@]}"} 2>/dev/null | sed -n 's/.*Files to relocate (reverse): \([0-9][0-9]*\).*/\1/p'); then
+    echo "ERROR: Failed to count files for reverse relocation." >&2
+    exit 1
+  fi
+  if [[ ! "$COUNT" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: Could not parse reverse relocation count." >&2
+    exit 1
+  fi
   if [[ "$COUNT" == "0" ]]; then
-    echo "[relocator] No files to relocate. Exiting without stopping server or backing up database."
+    echo "[relocator] No files to relocate (reverse). Exiting without stopping server or backing up database."
     exit 0
+  fi
+else
+  if COUNT=$(./core.sh --dry-run 2>/dev/null | grep -oP 'Files to relocate: \K\d+'); then
+    if [[ "$COUNT" == "0" ]]; then
+      echo "[relocator] No files to relocate. Exiting without stopping server or backing up database."
+      exit 0
+    fi
   fi
 fi
 
@@ -181,7 +214,11 @@ ls -1t "$CORE_SCRIPT_DIR/db-backups"/immich_backup_*.sql 2>/dev/null | tail -n +
 
 # --- Launch the core script  ----------------------------------------------------
 cd "$CORE_SCRIPT_DIR"
-./core.sh "$@"
+if [[ "$IS_REVERSE" == true ]]; then
+  ./reverse.sh ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+else
+  ./core.sh "$@"
 
-# --- Delete empty directories located in Immich's internal library folder  ------
-find "$UPLOAD_MOUNT/library" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+  # --- Delete empty directories located in Immich's internal library folder  ------
+  find "$UPLOAD_MOUNT/library" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+fi

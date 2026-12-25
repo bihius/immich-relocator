@@ -428,6 +428,33 @@ Done. The Pseudo `UserShared` feature is now enabled.
 > - Immich Relocator only changes the ownership of an item, so things like **faces and stacks stay with the original owner**. UserShared will not see these faces in their People section and Immich does not automatically regenerate faces for the new owner.
 
 
+## Reverse Relocation (`--reverse`, Optional)
+
+Run `./relocator.sh --reverse` to move assets from your configured External Libraries back into Immich's internal `library/` folder and update the database (`originalPath`, `isExternal = FALSE`, `libraryId = NULL`). `ownerId` and `checksum` are preserved.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--reverse` | Enable reverse relocation (passed to `relocator.sh`) |
+| `--dry-run` | Count-only: prints total files to relocate, no side effects |
+| `--full` | With `--dry-run`: prints per-file planned moves |
+| `--library NAME` | Reverse only the named configured external library |
+| `--limit N` | Process only the first N assets |
+| `--verbose` | Log every processed file |
+
+### Destination layout
+
+- Multi-library user library: `library/<USER_N_LABEL>/...`
+- Single library or Shared library: `library/<ownerId>/...` (files stay segregated per owner)
+
+### Caveats
+
+- `ownerId` is preserved. For the shared library, `ownerId` stays as `UserShared`.
+- After reversing, pause or remove the external library scan in Immich so files are not re-imported as external assets.
+- Always run `--dry-run` first and back up your database before a full run.
+- No files or directories are ever deleted from the external libraries.
+
 ---
 <br>
 <div align="center">

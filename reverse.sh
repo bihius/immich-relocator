@@ -138,26 +138,21 @@ if [[ "$OWNER_SHARED" != "00000000-0000-0000-0000-000000000000" ]] \
 fi
 
 # --- Build library config arrays ---
-# LIB_TARGETS entries: "label:<LABEL>" (multi-user) or "owner" (single/shared)
 LIB_NAMES=()
 LIB_DESTS=()
-LIB_TARGETS=()
 SHARED_INCLUDED=false
 
 if [[ "$EXTERNAL_LIBRARIES_COUNT" -eq 1 ]]; then
   LIB_NAMES+=("$SINGLE_LIB_NAME")
   LIB_DESTS+=("${SINGLE_DEST%/}/")
-  LIB_TARGETS+=("owner")
 else
   for i in $(seq 1 "$EXTERNAL_LIBRARIES_COUNT"); do
     var="USER_${i}_LIB_NAME"; LIB_NAMES+=("${!var}")
     var="USER_${i}_DEST";    dest_val="${!var}"; LIB_DESTS+=("${dest_val%/}/")
-    var="USER_${i}_LABEL";   LIB_TARGETS+=("label:${!var}")
   done
   if [[ "$ENABLE_SHARED" == true ]]; then
     LIB_NAMES+=("$LIBRARY_NAME_SHARED")
     LIB_DESTS+=("${DEST_SHARED%/}/")
-    LIB_TARGETS+=("owner")
     SHARED_INCLUDED=true
   fi
 fi
@@ -167,13 +162,11 @@ if [[ -n "$LIB_FILTER" ]]; then
   FOUND=false
   FILTERED_NAMES=()
   FILTERED_DESTS=()
-  FILTERED_TARGETS=()
   FILTERED_SHARED=false
   for i in "${!LIB_NAMES[@]}"; do
     if [[ "${LIB_NAMES[$i]}" == "$LIB_FILTER" ]]; then
       FILTERED_NAMES+=("${LIB_NAMES[$i]}")
       FILTERED_DESTS+=("${LIB_DESTS[$i]}")
-      FILTERED_TARGETS+=("${LIB_TARGETS[$i]}")
       if [[ "$SHARED_INCLUDED" == true ]] && [[ "${LIB_NAMES[$i]}" == "$LIBRARY_NAME_SHARED" ]]; then
         FILTERED_SHARED=true
       fi
@@ -187,7 +180,6 @@ if [[ -n "$LIB_FILTER" ]]; then
   fi
   LIB_NAMES=("${FILTERED_NAMES[@]}")
   LIB_DESTS=("${FILTERED_DESTS[@]}")
-  LIB_TARGETS=("${FILTERED_TARGETS[@]}")
   SHARED_INCLUDED="$FILTERED_SHARED"
 fi
 
@@ -241,7 +233,7 @@ log "=== Immich Relocator (reverse) ==="
 log "Mode:        $([[ "$DRY_RUN" == true ]] && echo DRY-RUN || echo APPLY)"
 log "Source:      $SRC_DIR"
 for i in "${!LIB_NAMES[@]}"; do
-  log "$(printf '%-12s' "${LIB_NAMES[$i]}:") ${LIB_DESTS[$i]} (${LIB_IDS[$i]}) -> ${LIB_TARGETS[$i]}"
+  log "$(printf '%-12s' "${LIB_NAMES[$i]}:") ${LIB_DESTS[$i]} (${LIB_IDS[$i]}) -> ${SRC_DIR}library/"
 done
 
 # --- Counters ---
@@ -280,7 +272,6 @@ while IFS= read -r line; do
   TOTAL=$((TOTAL + 1))
 
   # Parse: ownerId|libraryId|originalPath — originalPath is last and may contain |
-  owner_id="${line%%|*}"
   rest="${line#*|}"
   lib_id="${rest%%|*}"
   file="${rest#*|}"
@@ -290,11 +281,9 @@ while IFS= read -r line; do
 
   # Find library config for this libraryId
   ext_dest=""
-  target=""
   for i in "${!LIB_IDS[@]}"; do
     if [[ "${LIB_IDS[$i]}" == "$lib_id" ]]; then
       ext_dest="${LIB_DESTS[$i]}"
-      target="${LIB_TARGETS[$i]}"
       break
     fi
   done
@@ -320,13 +309,9 @@ while IFS= read -r line; do
     continue
   fi
 
-  # Compute destination path
-  if [[ "$target" == label:* ]]; then
-    label="${target#label:}"
-    new_path="${SRC_DIR}library/${label}/${rel_path}"
-  else
-    new_path="${SRC_DIR}library/${owner_id}/${rel_path}"
-  fi
+  # Preserve the external relative path without duplicating label/ownerId.
+  # upload/ versus library/ and FOLDER_RESTRUCTURE layouts are not restored.
+  new_path="${SRC_DIR}library/${rel_path}"
 
   # Confirm destination is under internal library/
   if [[ "$new_path" != "${SRC_DIR}library/"* ]]; then

@@ -296,9 +296,9 @@ add_asset "$OWNER1" "$LIB_SINGLE" "TRUE" "NULL" "$EXT_DIR/photo.jpg"
 echo "data" > "$EXT_DIR/photo.jpg"
 run_reverse --dry-run --full
 assert_eq "full dry-run exits 0" "0" "$rc"
-assert_contains "full dry-run planned move" "would move: $EXT_DIR/photo.jpg -> $SRC_LINK/library/$OWNER1/photo.jpg" "$out"
+assert_contains "full dry-run planned move" "would move: $EXT_DIR/photo.jpg -> $SRC_LINK/library/photo.jpg" "$out"
 assert_file "full dry-run keeps source" "$EXT_DIR/photo.jpg"
-assert_no_file "full dry-run creates no dest" "$UPLOAD_MOUNT/library/$OWNER1/photo.jpg"
+assert_no_file "full dry-run creates no dest" "$UPLOAD_MOUNT/library/photo.jpg"
 teardown
 
 setup
@@ -309,12 +309,12 @@ echo "data" > "$EXT_DIR/photo.jpg"
 run_reverse
 assert_eq "apply exits 0" "0" "$rc"
 assert_no_file "apply removes source" "$EXT_DIR/photo.jpg"
-assert_file "apply moves to internal library" "$UPLOAD_MOUNT/library/$OWNER1/photo.jpg"
+assert_file "apply moves to internal library" "$UPLOAD_MOUNT/library/photo.jpg"
 assert_file "external library dir not deleted" "$EXT_DIR"
 assert_eq "apply moved counter" "1" "$(summary_val 'Moved + DB updated')"
 assert_log "DB update sets isExternal=FALSE" '"isExternal"   = FALSE' "$MOCK_STATE_DIR/psql_calls.log"
 assert_log "DB update sets libraryId=NULL" '"libraryId"    = NULL' "$MOCK_STATE_DIR/psql_calls.log"
-assert_log "DB update new_path var" "new_path=$SRC_LINK/library/$OWNER1/photo.jpg" "$MOCK_STATE_DIR/psql_calls.log"
+assert_log "DB update new_path var" "new_path=$SRC_LINK/library/photo.jpg" "$MOCK_STATE_DIR/psql_calls.log"
 set_clause=$(sed -n '/UPDATE asset a SET/,/WHERE a."originalPath"/p' "$MOCK_STATE_DIR/psql_calls.log")
 case "$set_clause" in
   *ownerId*|*checksum*) bad "DB update preserves ownerId/checksum (SET clause touches them)" ;;
@@ -333,8 +333,8 @@ echo "1" > "$EXT1_DIR/p1.jpg"
 echo "2" > "$EXTSHARED_DIR/s1.jpg"
 run_reverse
 assert_eq "multi apply exits 0" "0" "$rc"
-assert_file "user asset routed to label dir" "$UPLOAD_MOUNT/library/user1/p1.jpg"
-assert_file "shared asset routed to owner dir" "$UPLOAD_MOUNT/library/$OWNER_SHARED_UUID/s1.jpg"
+assert_file "user asset preserves relative path" "$UPLOAD_MOUNT/library/p1.jpg"
+assert_file "shared asset preserves relative path" "$UPLOAD_MOUNT/library/s1.jpg"
 assert_contains "shared warning logged" "ownerId stays as UserShared" "$out"
 teardown
 
@@ -374,9 +374,9 @@ add_asset "$OWNER1" "$LIB_SINGLE" "TRUE" "NULL" "$EXT_DIR/my photo|1.jpg"
 echo "data" > "$EXT_DIR/my photo|1.jpg"
 run_reverse
 assert_eq "pipe filename exits 0" "0" "$rc"
-assert_file "pipe filename moved intact" "$UPLOAD_MOUNT/library/$OWNER1/my photo|1.jpg"
+assert_file "pipe filename moved intact" "$UPLOAD_MOUNT/library/my photo|1.jpg"
 assert_log "pipe filename DB orig_path" "orig_path=$EXT_DIR/my photo|1.jpg" "$MOCK_STATE_DIR/psql_calls.log"
-assert_log "pipe filename DB new_path" "new_path=$SRC_LINK/library/$OWNER1/my photo|1.jpg" "$MOCK_STATE_DIR/psql_calls.log"
+assert_log "pipe filename DB new_path" "new_path=$SRC_LINK/library/my photo|1.jpg" "$MOCK_STATE_DIR/psql_calls.log"
 teardown
 
 setup
@@ -397,12 +397,12 @@ add_library "My Library" "$LIB_SINGLE"
 add_asset "$OWNER1" "$LIB_SINGLE" "TRUE" "NULL" "$EXT_DIR/photo.jpg"
 echo "new" > "$EXT_DIR/photo.jpg"
 mkdir -p "$UPLOAD_MOUNT/library/$OWNER1"
-echo "original" > "$UPLOAD_MOUNT/library/$OWNER1/photo.jpg"
+echo "original" > "$UPLOAD_MOUNT/library/photo.jpg"
 run_reverse
 assert_eq "dest-exists exits 0" "0" "$rc"
 assert_eq "dest-exists counter is 1" "1" "$(summary_val 'Skipped (dest exists)')"
 assert_file "source kept" "$EXT_DIR/photo.jpg"
-assert_eq "dest not overwritten" "original" "$(cat "$UPLOAD_MOUNT/library/$OWNER1/photo.jpg")"
+assert_eq "dest not overwritten" "original" "$(cat "$UPLOAD_MOUNT/library/photo.jpg")"
 teardown
 
 setup
@@ -414,7 +414,7 @@ echo "ERROR" > "$MOCK_STATE_DIR/mock_update_result"
 run_reverse
 assert_eq "DB failure exits 1" "1" "$rc"
 assert_file "DB failure restores source" "$EXT_DIR/photo.jpg"
-assert_no_file "DB failure leaves no dest" "$UPLOAD_MOUNT/library/$OWNER1/photo.jpg"
+assert_no_file "DB failure leaves no dest" "$UPLOAD_MOUNT/library/photo.jpg"
 assert_eq "DB failure counter is 1" "1" "$(summary_val 'Failed')"
 teardown
 
@@ -447,6 +447,47 @@ assert_no_file "limit moved f2" "$EXT_DIR/f2.jpg"
 assert_file "limit leaves f3" "$EXT_DIR/f3.jpg"
 teardown
 
+setup
+write_multi_env
+add_library "User One Lib" "$LIB_U1"
+add_library "User Two Lib" "$LIB_U2"
+add_library "Shared Lib" "$LIB_SHARED"
+add_asset "$OWNER1" "$LIB_U1" "TRUE" "NULL" "$EXT1_DIR/user1/2026/p1.jpg"
+mkdir -p "$EXT1_DIR/user1/2026"
+echo "data" > "$EXT1_DIR/user1/2026/p1.jpg"
+run_reverse
+assert_eq "multi forward-layout reverse exits 0" "0" "$rc"
+assert_file "multi round-trip restores label path once" "$UPLOAD_MOUNT/library/user1/2026/p1.jpg"
+assert_no_file "multi round-trip does not duplicate label" "$UPLOAD_MOUNT/library/user1/user1/2026/p1.jpg"
+assert_log "multi round-trip DB path" "new_path=$SRC_LINK/library/user1/2026/p1.jpg" "$MOCK_STATE_DIR/psql_calls.log"
+teardown
+
+setup
+write_single_env
+add_library "My Library" "$LIB_SINGLE"
+add_asset "$OWNER1" "$LIB_SINGLE" "TRUE" "NULL" "$EXT_DIR/2026/photo.jpg"
+mkdir -p "$EXT_DIR/2026"
+echo "data" > "$EXT_DIR/2026/photo.jpg"
+run_reverse
+assert_eq "single forward-layout reverse exits 0" "0" "$rc"
+assert_file "single round-trip preserves relative path" "$UPLOAD_MOUNT/library/2026/photo.jpg"
+assert_no_file "single round-trip does not prepend ownerId" "$UPLOAD_MOUNT/library/$OWNER1/2026/photo.jpg"
+assert_log "single round-trip DB path" "new_path=$SRC_LINK/library/2026/photo.jpg" "$MOCK_STATE_DIR/psql_calls.log"
+teardown
+
+setup
+write_multi_env
+add_library "Shared Lib" "$LIB_SHARED"
+add_asset "$OWNER_SHARED_UUID" "$LIB_SHARED" "TRUE" "NULL" "$EXTSHARED_DIR/user1/2026/s1.jpg"
+mkdir -p "$EXTSHARED_DIR/user1/2026"
+echo "data" > "$EXTSHARED_DIR/user1/2026/s1.jpg"
+run_reverse --library "Shared Lib"
+assert_eq "shared forward-layout reverse exits 0" "0" "$rc"
+assert_file "shared round-trip preserves original relative path" "$UPLOAD_MOUNT/library/user1/2026/s1.jpg"
+assert_no_file "shared round-trip does not prepend UserShared UUID" "$UPLOAD_MOUNT/library/$OWNER_SHARED_UUID/user1/2026/s1.jpg"
+assert_contains "shared round-trip keeps owner warning" "ownerId stays as UserShared" "$out"
+teardown
+
 echo "== relocator.sh --reverse =="
 
 setup
@@ -464,7 +505,7 @@ assert_log "db backup taken" "pg_dump" "$MOCK_STATE_DIR/docker_calls.log"
 assert_file "backup file exists" "$(ls "$SCRIPT_DIR"/db-backups/immich_backup_*.sql 2>/dev/null | head -n 1)"
 assert_no_file "STM job skipped (no curl calls)" "$MOCK_STATE_DIR/curl_calls.log"
 assert_no_file "core.sh not called" "$MOCK_STATE_DIR/core_calls.log"
-assert_file "file moved by reverse.sh" "$UPLOAD_MOUNT/library/$OWNER1/photo.jpg"
+assert_file "file moved by reverse.sh" "$UPLOAD_MOUNT/library/photo.jpg"
 assert_file "empty-dir delete skipped" "$UPLOAD_MOUNT/library/emptydir"
 teardown
 
@@ -522,8 +563,19 @@ add_asset "$OWNER1" "$LIB_SINGLE" "TRUE" "NULL" "$EXT_DIR/photo.jpg"
 echo "data" > "$EXT_DIR/photo.jpg"
 run_relocator --reverse --dry-run --full
 assert_eq "reverse full dry-run exits 0" "0" "$rc"
-assert_contains "planned move via relocator" "would move: $EXT_DIR/photo.jpg -> $SRC_LINK/library/$OWNER1/photo.jpg" "$out"
+assert_contains "planned move via relocator" "would move: $EXT_DIR/photo.jpg -> $SRC_LINK/library/photo.jpg" "$out"
 assert_file "no move in dry-run" "$EXT_DIR/photo.jpg"
+teardown
+
+setup
+setup_relocator
+write_single_env "dummy-api-key"
+run_relocator --reverse --template-only
+assert_eq "template-only plus reverse exits 1" "1" "$rc"
+assert_contains "template-only plus reverse error" "--template-only cannot be combined with --reverse" "$out"
+assert_no_file "template-only plus reverse: no curl calls" "$MOCK_STATE_DIR/curl_calls.log"
+assert_no_file "template-only plus reverse: no docker calls" "$MOCK_STATE_DIR/docker_calls.log"
+assert_no_file "template-only plus reverse: no core calls" "$MOCK_STATE_DIR/core_calls.log"
 teardown
 
 echo ""

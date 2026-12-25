@@ -451,12 +451,14 @@ Run `./relocator.sh --reverse` to move assets from your configured External Libr
 
 ### Destination layout
 
-- Multi-library user library: `library/<USER_N_LABEL>/...`
-- Single library or Shared library: `library/<ownerId>/...` (files stay segregated per owner)
+- The path relative to the external library root is preserved under `library/` (for example `<dest>/alice/2026/a.jpg` becomes `library/alice/2026/a.jpg`).
+- No label or `ownerId` component is added. This matches the default forward layout for assets from `library/` and avoids duplicated path components on a forward/reverse round trip.
 
 ### Caveats
 
 - `ownerId` is preserved. For the shared library, `ownerId` stays as `UserShared`.
+- Assets originally under `upload/` return to `library/`; the external path does not record which top-level folder they came from.
+- If `FOLDER_RESTRUCTURE=true`, reverse moves files and updates the database but does not recreate the previous internal folder tree; external relative paths are preserved.
 - After reversing, pause or remove the external library scan in Immich so files are not re-imported as external assets.
 - Always run `--dry-run` first and back up your database before a full run.
 - No files or directories are ever deleted from the external libraries.

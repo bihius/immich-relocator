@@ -53,6 +53,8 @@ if [[ $# -eq 0 ]]; then
       exit 1
     fi
 
+    ensure_symlink
+
     CRONTAB_FILE="${CRONTAB_FILE:-/etc/crontabs/root}"
     LOG_FILE="${LOG_FILE:-/proc/1/fd/1}"
     mkdir -p "$(dirname "$CRONTAB_FILE")"

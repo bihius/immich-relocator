@@ -112,6 +112,10 @@ test_dockerfile_copy_sources() {
   local sources
   sources="$(awk '$1 == "COPY" { for (i = 2; i < NF; i++) print $i }' "$ROOT_DIR/Dockerfile")"
   [[ -n "$sources" ]] || fail 'Dockerfile has no COPY sources to check'
+  local required
+  for required in relocator.sh core.sh reverse.sh psql docker-entrypoint.sh; do
+    grep -Fxq "$required" <<< "$sources" || fail "Dockerfile does not COPY required source: $required"
+  done
   local source
   while IFS= read -r source; do
     [[ -f "$ROOT_DIR/$source" ]] || fail "COPY source is missing: $source"
@@ -263,6 +267,28 @@ test_accepts_valid_cron() {
   pass 'scheduled mode writes crontab and execs crond'
 }
 
+test_cron_creates_symlink() {
+  reset_case
+  local app="$CASE_DIR/app"
+  local upload="$CASE_DIR/upload"
+  local src="$CASE_DIR/src/library"
+  local crontab="$CASE_DIR/crontab"
+  make_app "$app"
+  make_crond_mock
+  mkdir -p "$upload"
+  write_env "$app" "$src" "$upload"
+  TEST_ENV=("CRON_SCHEDULE=0 3 * * *" "CRONTAB_FILE=$crontab")
+
+  run_entrypoint "$app"
+
+  [[ $STATUS -eq 0 ]] || fail 'cron symlink run failed'
+  [[ -L "$src" ]] || fail 'scheduled mode did not create the source symlink'
+  [[ "$(readlink "$src")" == "$upload" ]] || fail 'scheduled mode created the wrong symlink target'
+  [[ -f "$crontab" ]] || fail 'scheduled mode did not write a crontab after symlink setup'
+  [[ -f "$CROND_ARGS_FILE" ]] || fail 'scheduled mode did not exec crond'
+  pass 'scheduled mode creates a missing symlink before crond'
+}
+
 test_compose_config
 test_dockerfile_copy_sources
 test_creates_symlink
@@ -273,6 +299,7 @@ test_help_skips_setup_and_forwards
 test_one_shot_forwards_dry_run
 test_rejects_invalid_cron
 test_accepts_valid_cron
+test_cron_creates_symlink
 
 printf '1..%d
 ' "$TESTS"

@@ -159,6 +159,7 @@ The script runs with a simple `./relocator.sh` command, but you have the option 
 | `--help`           | Print help text.                                                                                                                                                  |
 | `--dry-run`        | Count only. Prints total files that would relocate if running the script again using no flags. Immich server is never stopped. Zero changes to files or database. |
 | `--dry-run --full` | Runs Storage Template Migration job (if API key set), then prints detailed per-file report. No files are relocated, server is never stopped.                      |
+| `--template-only` | Runs only the Storage Template Migration job, then exits. Server is never stopped, no DB backup, no relocation. Requires `IMMICH_API_KEY`. Cannot be combined with `--dry-run`. |
 | *No flag*          | Full relocation: Storage Template Migration job (if API key set) → stop server → backup DB → relocate → restart server                                            |
 | `--limit N`        | Relocate files, but process only the first N files (useful for very large libraries). Re-run to continue where it left off.                                       |
 | `--verbose`        | Relocate files and log every single file processed (not just the summary).                                                                                        |
@@ -243,6 +244,11 @@ IMMICH_API_KEY="add-your-api-key-here"
 ```
 
 Done.
+
+Run only the Storage Template Migration job, then exit (no relocation, server stays up, no DB backup). Requires `IMMICH_API_KEY`; cannot be combined with `--dry-run`. Useful from cron:
+```bash
+./relocator.sh --template-only
+```
 
 
 ---

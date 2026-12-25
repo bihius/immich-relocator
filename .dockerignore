@@ -1,0 +1,7 @@
+.git
+.env
+db-backups
+*.log
+.lock
+tests
+README.MD

@@ -35,11 +35,23 @@ export PATH="$CORE_SCRIPT_DIR:$PATH"
 IS_DRY_RUN=false
 IS_FULL=false
 IS_TEMPLATE_ONLY=false
+IS_REVERSE=false
+PASS_ARGS=()
 for arg in "$@"; do
   [[ "$arg" == "--dry-run" ]] && IS_DRY_RUN=true
   [[ "$arg" == "--full" ]] && IS_FULL=true
   [[ "$arg" == "--template-only" ]] && IS_TEMPLATE_ONLY=true
+  if [[ "$arg" == "--reverse" ]]; then
+    IS_REVERSE=true
+  else
+    PASS_ARGS+=("$arg")
+  fi
 done
+
+if [[ "$IS_TEMPLATE_ONLY" == true && "$IS_REVERSE" == true ]]; then
+  echo "ERROR: --template-only cannot be combined with --reverse." >&2
+  exit 1
+fi
 
 # --- Helper: run storage template migration job ---------------------------------
 run_storage_template_job() {
@@ -142,6 +154,17 @@ for i in "${!args[@]}"; do
   fi
 done
 
+# --- REVERSE dry-run (count only or full): no server or STM job needed ----------
+if [[ "$IS_REVERSE" == true && "$IS_DRY_RUN" == true ]]; then
+  cd "$CORE_SCRIPT_DIR"
+  if [[ "$IS_FULL" == true ]]; then
+    ./reverse.sh --dry-run --full ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+  else
+    ./reverse.sh --dry-run ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+  fi
+  exit 0
+fi
+
 # --- DRY-RUN (count only) -------------------------------------------------------
 if [[ "$IS_DRY_RUN" == true && "$IS_FULL" != true ]]; then
   cd "$CORE_SCRIPT_DIR"
@@ -173,24 +196,39 @@ if [[ "$IS_DRY_RUN" == true && "$IS_FULL" == true ]]; then
 fi
 
 # --- FULL RUN -------------------------------------------------------------------
-if [[ -n "$IMMICH_API_KEY" ]]; then
+if [[ "$IS_REVERSE" != true ]] && [[ -n "$IMMICH_API_KEY" ]]; then
   run_storage_template_job
 fi
 
 # --- Quick check: skip if 0 files to relocate ----------------------------------
 cd "$CORE_SCRIPT_DIR"
-if ! COUNT_OUTPUT=$(./core.sh --dry-run); then
-  echo "ERROR: Failed to count files to relocate." >&2
-  exit 1
-fi
-COUNT=$(printf '%s\n' "$COUNT_OUTPUT" | sed -n 's/.*Files to relocate: \([0-9][0-9]*\).*/\1/p')
-if [[ -z "$COUNT" ]]; then
-  echo "ERROR: Could not parse file count from core.sh output." >&2
-  exit 1
-fi
-if [[ "$COUNT" == "0" ]]; then
-  echo "[relocator] No files to relocate. Exiting without stopping server or backing up database."
-  exit 0
+if [[ "$IS_REVERSE" == true ]]; then
+  if ! COUNT=$(./reverse.sh --dry-run ${PASS_ARGS[@]+"${PASS_ARGS[@]}"} 2>/dev/null | sed -n 's/.*Files to relocate (reverse): \([0-9][0-9]*\).*/\1/p'); then
+    echo "ERROR: Failed to count files for reverse relocation." >&2
+    exit 1
+  fi
+  if [[ ! "$COUNT" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: Could not parse reverse relocation count." >&2
+    exit 1
+  fi
+  if [[ "$COUNT" == "0" ]]; then
+    echo "[relocator] No files to relocate (reverse). Exiting without stopping server or backing up database."
+    exit 0
+  fi
+else
+  if ! COUNT_OUTPUT=$(./core.sh --dry-run); then
+    echo "ERROR: Failed to count files to relocate." >&2
+    exit 1
+  fi
+  COUNT=$(printf '%s\n' "$COUNT_OUTPUT" | sed -n 's/.*Files to relocate: \([0-9][0-9]*\).*/\1/p')
+  if [[ -z "$COUNT" ]]; then
+    echo "ERROR: Could not parse file count from core.sh output." >&2
+    exit 1
+  fi
+  if [[ "$COUNT" == "0" ]]; then
+    echo "[relocator] No files to relocate. Exiting without stopping server or backing up database."
+    exit 0
+  fi
 fi
 
 # --- Shut down immich-server container  -----------------------------------------
@@ -237,7 +275,11 @@ fi
 
 # --- Launch the core script  ----------------------------------------------------
 cd "$CORE_SCRIPT_DIR"
-./core.sh "$@"
+if [[ "$IS_REVERSE" == true ]]; then
+  ./reverse.sh ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+else
+  ./core.sh "$@"
 
-# --- Delete empty directories located in Immich's internal library folder  ------
-find "$UPLOAD_MOUNT/library" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+  # --- Delete empty directories located in Immich's internal library folder  ------
+  find "$UPLOAD_MOUNT/library" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+fi

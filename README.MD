@@ -434,6 +434,35 @@ Done. The Pseudo `UserShared` feature is now enabled.
 > - Immich Relocator only changes the ownership of an item, so things like **faces and stacks stay with the original owner**. UserShared will not see these faces in their People section and Immich does not automatically regenerate faces for the new owner.
 
 
+## Reverse Relocation (`--reverse`, Optional)
+
+Run `./relocator.sh --reverse` to move assets from your configured External Libraries back into Immich's internal `library/` folder and update the database (`originalPath`, `isExternal = FALSE`, `libraryId = NULL`). `ownerId` and `checksum` are preserved.
+
+### Flags
+
+| Flag | Description |
+|------|-------------|
+| `--reverse` | Enable reverse relocation (passed to `relocator.sh`) |
+| `--dry-run` | Count-only: prints total files to relocate, no side effects |
+| `--full` | With `--dry-run`: prints per-file planned moves |
+| `--library NAME` | Reverse only the named configured external library |
+| `--limit N` | Process only the first N assets |
+| `--verbose` | Log every processed file |
+
+### Destination layout
+
+- The path relative to the external library root is preserved under `library/` (for example `<dest>/alice/2026/a.jpg` becomes `library/alice/2026/a.jpg`).
+- No label or `ownerId` component is added. This matches the default forward layout for assets from `library/` and avoids duplicated path components on a forward/reverse round trip.
+
+### Caveats
+
+- `ownerId` is preserved. For the shared library, `ownerId` stays as `UserShared`.
+- Assets originally under `upload/` return to `library/`; the external path does not record which top-level folder they came from.
+- If `FOLDER_RESTRUCTURE=true`, reverse moves files and updates the database but does not recreate the previous internal folder tree; external relative paths are preserved.
+- After reversing, pause or remove the external library scan in Immich so files are not re-imported as external assets.
+- Always run `--dry-run` first and back up your database before a full run.
+- No files or directories are ever deleted from the external libraries.
+
 ---
 <br>
 <div align="center">
